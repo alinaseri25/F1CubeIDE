@@ -63,6 +63,7 @@ static void MX_UART5_Init(void);
 static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
 typedef void (*pFunction)(void);
+static HAL_StatusTypeDef MX_IWDG_Init_ExtendedTimeout(void);
 AppJumpStatus_t JumpToApplication(void);
 HAL_StatusTypeDef Application_IsValid(void);
 /* USER CODE END PFP */
@@ -131,7 +132,12 @@ int main(void)
 	  {
 		  if(Application_IsValid() == HAL_OK)
 		  {
-			  JumpToApplication();
+			  MX_IWDG_Init_ExtendedTimeout();
+			  AppJumpStatus_t retVal = JumpToApplication();
+			  if(retVal != APP_JUMP_OK)
+			  {
+				  MX_IWDG_Init();
+			  }
 		  }
 		  timeToStartApp = HAL_GetTick() + 2000;
 	  }
@@ -381,6 +387,28 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+static HAL_StatusTypeDef MX_IWDG_Init_ExtendedTimeout(void)
+{
+  /* Configure IWDG handle parameters */
+  hiwdg.Instance = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_128;
+  hiwdg.Init.Reload    = 4000;
+
+  /* Apply the new prescaler and reload configuration */
+  if (HAL_IWDG_Init(&hiwdg) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+
+  /* Refresh the watchdog counter immediately with the new reload value */
+  if (HAL_IWDG_Refresh(&hiwdg) != HAL_OK)
+  {
+    return HAL_ERROR;
+  }
+
+  return HAL_OK;
+}
+
 AppJumpStatus_t JumpToApplication(void)
 {
     uint32_t appStack;
