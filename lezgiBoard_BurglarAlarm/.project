@@ -36,5 +36,10 @@
 			<type>2</type>
 			<locationURI>$%7BPARENT-2-PROJECT_LOC%7D/CubeIDE_Libraries/W25Q32</locationURI>
 		</link>
+		<link>
+			<name>jsonPacket</name>
+			<type>2</type>
+			<locationURI>$%7BPARENT-2-PROJECT_LOC%7D/CubeIDE_Libraries/jsonPacket</locationURI>
+		</link>
 	</linkedResources>
 </projectDescription>

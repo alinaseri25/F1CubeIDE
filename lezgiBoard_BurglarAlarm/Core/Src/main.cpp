@@ -18,12 +18,13 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "lwip.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "stm32f1xx_it.h"
 #include "W25Q32.hpp"
 #include <cstring>
+#include <jsonpacket.hpp>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -53,8 +54,11 @@ DMA_HandleTypeDef hdma_usart3_rx;
 
 DMA_HandleTypeDef hdma_memtomem_dma1_channel1;
 /* USER CODE BEGIN PV */
+Packets packet;
+extern uint8_t rxLineBusy;
 W25Q32 flashMemory(&hspi1, GPIOB, GPIO_PIN_8);
 uint32_t blinkLedNextTime,blinkLEDTime,startToWrite;
+JsonDocument outputDoc;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -66,12 +70,70 @@ static void MX_UART5_Init(void);
 static void MX_USART3_UART_Init(void);
 static void MX_SPI1_Init(void);
 /* USER CODE BEGIN PFP */
-
+void sendProcessControl(Packets *packet);
+HAL_StatusTypeDef rs485OneSendData(uint8_t *_data, uint32_t _dataLen);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+	if(huart == &huart3)
+	{
+		while(__HAL_UART_GET_FLAG(&huart3, UART_FLAG_TC) == RESET);
+		HAL_GPIO_WritePin(EN_485_U_GPIO_Port, EN_485_U_Pin, GPIO_PIN_RESET);
+		packet.txPacketCompleted();
+		rxLineBusy = 0;
+	}
+}
 
+void UartPacket_IdleCallback(UART_HandleTypeDef *huart)
+{
+	uint8_t *jsonBody = NULL,*payload = NULL;
+	uint32_t jsonLen,payloadLen;
+	packet.readRxPacket(huart, &jsonBody, &jsonLen, &payload, &payloadLen);
+	rxLineBusy = 0;
+
+	if(jsonLen == 0 || jsonBody == NULL)
+	{
+		return;
+	}
+
+	HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
+
+	JsonDocument inputDoc;
+	//JsonDocument outputDoc;
+	outputDoc.clear();
+
+	DeserializationError error = deserializeJson(inputDoc, jsonBody);
+
+	if(!error)
+	{
+		if(inputDoc["type"].as<int>() == Request)
+		{
+			if(inputDoc["name"] != "LB")
+			{
+				return;
+			}
+			if(inputDoc["req"] == "Time")
+			{
+				outputDoc["type"] = Response;
+				outputDoc["state"] = ok;
+				outputDoc["name"] = "LB";
+				outputDoc["Time"] = HAL_GetTick()/1000;
+				packet.addTxPacket(Low, &outputDoc);
+			}
+			if(inputDoc["req"] == "TH")
+			{
+				outputDoc["type"] = Response;
+				outputDoc["name"] = "LB";
+				outputDoc["state"] = nok;
+				packet.addTxPacket(Low, &outputDoc);
+			}
+		}
+	}
+
+}
 /* USER CODE END 0 */
 
 /**
@@ -104,14 +166,21 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  //MX_LWIP_Init();
+  MX_IWDG_Init();
   MX_UART5_Init();
   MX_USART3_UART_Init();
   MX_SPI1_Init();
-  MX_IWDG_Init();
   /* USER CODE BEGIN 2 */
   __HAL_IWDG_START(&hiwdg);
   HAL_IWDG_Refresh(&hiwdg);
+
+  //UART3 DMA Configuration
+  packet.setRxLoopState(true);
+  HAL_UART_Receive_DMA(&huart3, packet.getrxBuffer(), packet.getrxBufferSize());
+  __HAL_UART_ENABLE_IT(&huart3, UART_IT_IDLE);
+  __HAL_UART_ENABLE_IT(&huart3, UART_IT_RXNE);
+  HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
+  rxLineBusy = 0;
 
   if (flashMemory.init() != W25Q32::Status::Ok)
   {
@@ -132,30 +201,49 @@ int main(void)
   blinkLEDTime = 500;
   blinkLedNextTime = HAL_GetTick() + blinkLEDTime;
   startToWrite = HAL_GetTick() + 5000;
+  outputDoc.clear();
+  outputDoc["type"] = Response;
+  outputDoc["data"] = "First Packet To Start!";
+  outputDoc["Time"] = HAL_GetTick()/1000;
+  packet.addTxPacket(Low, &outputDoc);
+  outputDoc.clear();
+    outputDoc["type"] = Response;
+    outputDoc["data"] = "First Packet To Start!";
+    outputDoc["Time"] = HAL_GetTick()/1000;
+    packet.addTxPacket(Low, &outputDoc);
   while (1)
   {
 	  HAL_IWDG_Refresh(&hiwdg);
+	  sendProcessControl(&packet);
 	  if(startToWrite <= HAL_GetTick())
 	  {
 		  startToWrite = HAL_GetTick() + 5000;
-		  if (flashMemory.eraseSector(targetAddress) == W25Q32::Status::Ok)
+		  // if (flashMemory.eraseSector(targetAddress) == W25Q32::Status::Ok)
+		  // {
+		  // 	  // Write data (handles page boundaries automatically)
+		  // 	  flashMemory.write(targetAddress, reinterpret_cast<const uint8_t*>(writeData), sizeof(writeData));
+		  // }
+		  // Read data back
+		  flashMemory.read(targetAddress, reinterpret_cast<uint8_t*>(readData), sizeof(writeData));
+
+		  outputDoc.clear();
+		  outputDoc["type"] = Response;
+		  outputDoc["rd"] = readData;
+		  outputDoc["Time"] = HAL_GetTick()/1000;
+
+		  // Verify content
+		  if (std::memcmp(writeData, readData, sizeof(writeData)) == 0)
 		  {
-		  	  // Write data (handles page boundaries automatically)
-		  	  flashMemory.write(targetAddress, reinterpret_cast<const uint8_t*>(writeData), sizeof(writeData));
-
-		  	  // Read data back
-		  	  flashMemory.read(targetAddress, reinterpret_cast<uint8_t*>(readData), sizeof(writeData));
-
-		  	  // Verify content
-		  	  if (std::memcmp(writeData, readData, sizeof(writeData)) == 0)
-		  	  {
-		  		  blinkLEDTime = 250;
-		  	  }
-		  	  else
-		  	  {
-		  		blinkLEDTime = 1000;
-		  	  }
+			  outputDoc["st"] = ok;
+			  blinkLEDTime = 250;
 		  }
+		  else
+		  {
+			  outputDoc["st"] = nok;
+			  blinkLEDTime = 1000;
+		  }
+
+		  packet.addTxPacket(Low, &outputDoc);
 	  }
     /* USER CODE END WHILE */
 
@@ -395,8 +483,8 @@ static void MX_GPIO_Init(void)
   /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOD_CLK_ENABLE();
   __HAL_RCC_GPIOC_CLK_ENABLE();
-  __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOC, EN_485_U_Pin|LED2_Pin|LED3_Pin|EN_485_D_Pin
@@ -444,7 +532,48 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+HAL_StatusTypeDef rs485OneSendData(uint8_t *_data, uint32_t _dataLen)
+{
+	HAL_StatusTypeDef retvalue = HAL_OK;
+	if(_data == NULL || _dataLen == 0)
+	{
+		return HAL_ERROR;
+	}
+	HAL_GPIO_WritePin(EN_485_U_GPIO_Port, EN_485_U_Pin, GPIO_PIN_SET);
+	HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
+	retvalue = HAL_UART_Transmit_DMA(&huart3,_data,_dataLen);
+	if(retvalue != HAL_OK)
+	{
+		HAL_GPIO_WritePin(EN_485_U_GPIO_Port, EN_485_U_Pin, GPIO_PIN_RESET);
+		HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
+	}
+	return retvalue;
+}
 
+void sendProcessControl(Packets *packet)
+{
+	TXPacket *currentPacket = packet->readTxPacket();
+	if(currentPacket != NULL)
+	{
+		if(HAL_GetTick() <= currentPacket->timeToSendus || currentPacket->state != WaitToSend)
+		{
+			return;
+		}
+		if(rxLineBusy == 0 && (HAL_GPIO_ReadPin(EN_485_U_GPIO_Port, EN_485_U_Pin) == GPIO_PIN_RESET))
+		{
+			currentPacket->state = WaitToSent;
+			if(rs485OneSendData(currentPacket->txBuffer, currentPacket->packetLen) != HAL_OK)
+			{
+				currentPacket->state = WaitToSend;
+				packet->packetResetTimer(currentPacket);
+			}
+		}
+		else
+		{
+			packet->packetResetTimer(currentPacket);
+		}
+	}
+}
 /* USER CODE END 4 */
 
 /**

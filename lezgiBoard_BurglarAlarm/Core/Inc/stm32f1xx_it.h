@@ -62,10 +62,8 @@ void SPI1_IRQHandler(void);
 void USART3_IRQHandler(void);
 void UART5_IRQHandler(void);
 void TIM7_IRQHandler(void);
-void ETH_IRQHandler(void);
-void ETH_WKUP_IRQHandler(void);
 /* USER CODE BEGIN EFP */
-
+__weak void UartPacket_IdleCallback(UART_HandleTypeDef *huart);
 /* USER CODE END EFP */
 
 #ifdef __cplusplus
