@@ -83,7 +83,7 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 		while(__HAL_UART_GET_FLAG(&huart3, UART_FLAG_TC) == RESET);
 		HAL_GPIO_WritePin(EN_485_U_GPIO_Port, EN_485_U_Pin, GPIO_PIN_RESET);
 		packet.txPacketCompleted();
-		// rxLineBusy = 0;
+		rxLineBusy = 0;
 	}
 }
 
