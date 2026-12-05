@@ -218,11 +218,13 @@ int main(void)
 	  if(startToWrite <= HAL_GetTick())
 	  {
 		  startToWrite = HAL_GetTick() + 5000;
+
 		  // if (flashMemory.eraseSector(targetAddress) == W25Q32::Status::Ok)
 		  // {
 		  // 	  // Write data (handles page boundaries automatically)
 		  // 	  flashMemory.write(targetAddress, reinterpret_cast<const uint8_t*>(writeData), sizeof(writeData));
 		  // }
+
 		  // Read data back
 		  flashMemory.read(targetAddress, reinterpret_cast<uint8_t*>(readData), sizeof(writeData));
 
